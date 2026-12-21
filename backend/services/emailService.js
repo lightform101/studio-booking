@@ -159,6 +159,47 @@ const EmailService = {
     }
   },
 
+  // ─── 新預約通知（寄給管理員）────────────────────
+  async sendAdminNewBooking(booking) {
+    const recipients = await getAdminRecipients();
+    if (!recipients.length) return console.warn('[Email] 未設定管理員通知信箱，略過新預約通知');
+    const to   = recipients.join(', ');
+    const vars = buildBookingVars(booking);
+    const rows = [
+      ['訂單編號', vars.booking_no],
+      ['場地',     vars.studio_name],
+      ['日期',     vars.booking_date],
+      ['時段',     `${vars.start_time}–${vars.end_time}（${Number(vars.duration_hours)} 小時）`],
+      ['金額',     `NT$ ${vars.total_amount}`],
+      ['狀態',     '待付款'],
+      ['姓名',     vars.contact_name],
+      ['電話',     vars.contact_phone],
+      ['Email',    vars.contact_email],
+      ['用途',     booking.purpose],
+      ['備註',     booking.note],
+    ].filter(([, v]) => v);
+    // 姓名、備註等由客人填寫，必須跳脫後才能放進 HTML
+    const html = `<div style="max-width:560px;margin:0 auto;padding:24px;font-family:'Noto Sans TC',Arial,sans-serif;color:#3a3a36;">
+      <h2 style="margin:0 0 4px;font-size:1.2rem;color:#6f8060;">📸 有新的網站預約</h2>
+      <p style="margin:0 0 16px;font-size:.88rem;color:#777;">客人剛從網站送出預約，尚未付款。</p>
+      <table style="width:100%;border-collapse:collapse;font-size:.92rem;">${rows.map(([k, v]) =>
+        `<tr><td style="padding:9px 8px;border-bottom:1px solid #eee;color:#888;width:84px;vertical-align:top;">${k}</td><td style="padding:9px 8px;border-bottom:1px solid #eee;white-space:pre-line;word-break:break-word;">${escapeHtml(v)}</td></tr>`
+      ).join('')}</table>
+      <p style="margin:20px 0 0;"><a href="${vars.base_url}/admin.html" style="display:inline-block;padding:10px 20px;background:#6f8060;color:#fff;text-decoration:none;border-radius:6px;">前往後台查看</a></p>
+    </div>`;
+    try {
+      await this.send({
+        to,
+        subject: `【新預約】${vars.booking_date} ${vars.start_time} ${vars.studio_name} - ${vars.booking_no}`,
+        html
+      });
+      await logNotification(booking.id, 'admin_new_booking', to.slice(0, 200), 'sent');
+    } catch (e) {
+      await logNotification(booking.id, 'admin_new_booking', to.slice(0, 200), 'failed', e.message);
+      throw e;
+    }
+  },
+
   // ─── 24 小時前提醒 ─────────────────────────────
   async sendReminder24h(booking) {
     const vars = buildBookingVars(booking);
@@ -281,6 +322,22 @@ const EmailService = {
     }
   }
 };
+
+// 管理員通知信箱：後台「管理員通知信箱」優先（可用逗號分隔多個），未填則寄到聯絡 Email
+async function getAdminRecipients() {
+  const [rows] = await pool.query(
+    "SELECT key_name, key_value FROM settings WHERE key_name IN ('notify_admin_email','contact_email')"
+  );
+  const cfg = {};
+  for (const r of rows) cfg[r.key_name] = r.key_value;
+  const parse = s => String(s || '').split(/[,;，；\s]+/).filter(x => x.includes('@'));
+  const list  = parse(cfg.notify_admin_email);
+  return list.length ? list : parse(cfg.contact_email);
+}
+
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
 
 // 組裝模板變數
 function buildBookingVars(b) {

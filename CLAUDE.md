@@ -1,13 +1,13 @@
 # CLAUDE.md — LightForm Studio 攝影棚預約系統
 
-> 給 Claude Code 的專案指引。最後更新：2026-08-12
+> 給 Claude Code 的專案指引。最後更新：2026-12-21
 
 **專案路徑**：`/Users/ken710807/Desktop/網站製作/0330預約系統`
 （⚠️ 曾從 `~/Desktop/0330預約系統` 搬遷至此，舊路徑已無內容）
 
 **正式站**：https://lightformstudio.com.tw
 **版控**：GitHub `lightform101/studio-booking`（分支 `main`）
-**部署**：Zeabur — **push 到 main 即自動部署**
+**部署**：OVH VPS＋Coolify — **push 到 main 即自動部署**（2026-10-22 從 Zeabur 搬遷）
 
 ---
 
@@ -128,8 +128,15 @@
 | `10 * * * *` | 自動開立已結束預約的電子發票 |
 
 ### 通知
-`notifyService.send(event, booking)` 統一調度 Email/SMS，事件：`booking_confirmed`、`payment_pending`、`reminder_24h`、`booking_cancelled`、`invoice_issued`。
-LINE 推播另走 `lineService.pushToOwners()`（只通知管理員，客戶端 LINE 尚未做）。
+`notifyService.send(event, booking)` 統一調度 Email/SMS，事件：`booking_confirmed`、`payment_pending`、`admin_new_booking`、`reminder_24h`、`booking_cancelled`、`invoice_issued`。
+**客人從網站預約 → Email 通知管理員**（`admin_new_booking`，由 `routes/bookings.js` 觸發）：收件人為 `notify_admin_email`（通知設定頁，可多個），未填則用 `contact_email`。
+簡訊沒有在用，`notify_sms_enabled` 已於 2026-12-21 設為 `0`。
+
+LINE 推播另走 `lineService.pushToOwners()`（只通知管理員，客戶端 LINE 尚未做），觸發時機：
+- 後台手動新增預約（`routes/admin/bookings.js`）
+- 藍新付款完成（`routes/payment.js`）
+
+總開關 `line_notify_enabled`（LINE 通知頁）、事件開關 `notify_event_admin`（通知設定頁，Email 與 LINE 共用）；LINE 方案目前每月上限 200 則。
 
 ### 後台（admin.html 單頁）
 儀表板／預約管理／排程日曆／收入報表／場地設定／場地照片／優惠方案／首頁輪播／活動專區／**攝影服務**／**選物商店**／LINE 通知／通知設定／發票設定／系統設定（外觀・頁面內容・帳號管理）
@@ -138,12 +145,18 @@ LINE 推播另走 `lineService.pushToOwners()`（只通知管理員，客戶端 
 
 ## 5. 開發與部署慣例（重要）
 
+### 正式環境與備份
+- 主機為 OVH VPS（新加坡），由 Coolify 管理；資料庫是同主機的 MySQL 8 容器，上傳圖片放在永久 volume
+- 資料庫每天台灣時間 04:00 自動備份，保留 30 天（2026-12-21 設定，並已實際還原驗證）
+- 主機登入、容器名稱、備份路徑等細節在 **`OPS.local.md`**（只在本機，不進版控）
+- ⚠️ **這個 GitHub 專案是公開的**，且 `server.js` 會把專案根目錄整個當靜態檔提供；主機資訊與金鑰不可寫進會進版控的檔案
+
 ### 部署流程
 ```bash
 # 專案根目錄
 git add <明確列出檔案>        # ⚠️ 不要用 git add -A
 git commit -m "..."
-git push origin main          # → Zeabur 自動部署（約 1–3 分鐘）
+git push origin main          # → Coolify 自動部署
 ```
 驗證：`curl -s -o /dev/null -w "%{http_code}" https://lightformstudio.com.tw/api/health`
 部署中會短暫 404/502，屬正常。
@@ -197,7 +210,7 @@ new Date(`${dateStr}T${hhmm}:00+08:00`).getTime()
 ### 🔴 已知問題
 | 問題 | 說明 | 狀態 |
 |---|---|---|
-| **冷啟動延遲** | Zeabur 容器閒置後休眠，第一位訪客要等 2–4 秒 | 未解。建議用 UptimeRobot 每 5 分鐘 ping `/api/health` 保溫（使用者尚未設定） |
+| **異地備份未設定** | 資料庫備份與正式資料在同一台主機，主機毀損會一起遺失；上傳圖片也沒有備份 | 未解。建議 Coolify 接 Cloudflare R2 |
 | **TTLock 無網關** | 無法遠端刪除密碼（errcode -2012）；`-1026`（同時段重建）已用「自動延長 1 小時重試」規避 | 需加購 TTLock Gateway 才能根治 |
 | **TTLock 只能整點** | 官方限制：密碼有效時間分秒必須為 0。實際結果是**客戶可提前 1 小時進入**（無法做到「提前 10 分鐘」） | 已與使用者確認維持現狀 |
 | **提醒信文案不精確** | `reminder-24h` 寫「前後 15 分鐘」，實際是整點對齊後的前後約 1 小時 | 未修，使用者尚未回覆 |
@@ -220,7 +233,8 @@ tenant-editor.html
 👉 **要部署這組功能時，必須把上述檔案一起進版控**，否則 `optionalRequire` 會全部略過。
 
 ### ⬜ 待辦
-- [ ] **UptimeRobot 保溫**（解冷啟動）
+- [ ] **異地備份**（資料庫＋上傳圖片）
+- [ ] **UptimeRobot 監控** `/api/health`（主機曾因欠費停機；搬到 VPS 後已無容器休眠的冷啟動問題）
 - [ ] **客戶端 LINE 通知（階段 3b）**：客戶用 LINE 登入綁定後，確認信／進門密碼／提醒改走 LINE
 - [ ] **攝影服務／選物商店開放**：目前 `nav_services_enabled`、`nav_shop_enabled` 皆未設定＝**前台灰階不開放**；使用者填完內容後在後台一鍵開放（可用 `?preview=1` 先預覽）
 - [ ] Tuya 智慧插座整合（預約結束 30 分鐘自動關燈／冷氣）— 使用者已註冊 Tuya 開發者平台，卡在資料中心綁定（台灣帳號→ Singapore Data Center）

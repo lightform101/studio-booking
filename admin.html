@@ -777,7 +777,8 @@
         <div class="settings-row"><div><div class="settings-label">使用前 24 小時提醒</div><div class="settings-desc">場地使用前一天自動發送提醒信（含進門密碼）</div></div><div class="toggle on" id="notify_event_reminder" onclick="this.classList.toggle('on')"></div></div>
         <div class="settings-row"><div><div class="settings-label">取消預約通知</div><div class="settings-desc">預約取消或退款時通知客戶</div></div><div class="toggle on" id="notify_event_cancelled" onclick="this.classList.toggle('on')"></div></div>
         <div class="settings-row"><div><div class="settings-label">待付款催繳通知</div><div class="settings-desc">付款期限前 1 小時自動催繳客戶</div></div><div class="toggle on" id="notify_event_payment" onclick="this.classList.toggle('on')"></div></div>
-        <div class="settings-row"><div><div class="settings-label">管理員新預約通知</div><div class="settings-desc">每筆新預約 / 完成付款後推播 LINE 給管理員</div></div><div class="toggle on" id="notify_event_admin" onclick="this.classList.toggle('on')"></div></div>
+        <div class="settings-row"><div><div class="settings-label">管理員新預約通知</div><div class="settings-desc">客人從網站預約時寄 Email 給管理員；後台新增預約 / 完成付款則推播 LINE</div></div><div class="toggle on" id="notify_event_admin" onclick="this.classList.toggle('on')"></div></div>
+        <div class="form-group" style="margin-top:14px;"><div class="form-label">管理員通知信箱</div><input class="form-input" id="notify_admin_email" placeholder="可填多個，用逗號分隔；留空則寄到聯絡 Email" /></div>
         <div style="display:flex;gap:10px;margin-top:14px;align-items:center;">
           <button class="btn-add" onclick="saveNotifyEvents()">💾 儲存通知設定</button>
           <span id="notify-events-msg" style="font-size:.85rem;color:#28a745;display:none;"></span>
@@ -2121,6 +2122,7 @@
         const el = document.getElementById(key);
         if (el) el.classList.toggle('on', data[key] !== '0');
       });
+      document.getElementById('notify_admin_email').value = data.notify_admin_email || '';
     } catch(e) { console.error('載入 SMTP 設定失敗', e); }
   }
 
@@ -2133,6 +2135,7 @@
     keys.forEach(key => {
       settings[key] = document.getElementById(key).classList.contains('on') ? '1' : '0';
     });
+    settings.notify_admin_email = document.getElementById('notify_admin_email').value.trim();
     const msgEl = document.getElementById('notify-events-msg');
     try {
       const r = await fetch(`${API}/admin/settings`, {

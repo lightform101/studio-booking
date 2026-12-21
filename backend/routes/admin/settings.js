@@ -47,6 +47,8 @@ const ALLOWED_SETTING_KEYS = new Set([
   // 通知事件開關（後台「通知事件設定」，未設定＝預設開啟）
   'notify_event_confirmed','notify_event_reminder','notify_event_cancelled',
   'notify_event_payment','notify_event_admin',
+  // 管理員新預約通知的收件信箱（逗號分隔；未填則用 contact_email）
+  'notify_admin_email',
   'invoice_auto_issue','invoice_auto_email',
   'overtime_rate_30min',
   'site_email','site_phone','site_address',

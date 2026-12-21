@@ -1,9 +1,9 @@
 # LightForm Studio 攝影棚預約系統 — 專案技術文件
 
-> 最後更新：2026-07-29
+> 最後更新：2026-12-21
 > 正式站：https://lightformstudio.com.tw
 > 版本控管：GitHub `lightform101/studio-booking`（分支 `main`）
-> 部署平台：Zeabur（連 GitHub 自動部署）
+> 部署平台：OVH VPS（新加坡）＋ Coolify（連 GitHub 自動部署；2026-10-22 從 Zeabur 搬遷）
 
 ---
 
@@ -53,7 +53,7 @@
 ├── admin.html              後台管理主控台（單頁式，含所有管理頁）
 ├── tenant-editor.html      （開發中）多租戶網站編輯器
 ├── logo.png
-├── Dockerfile              Zeabur 部署用
+├── Dockerfile              Coolify 部署用
 │
 ├── mockups/                本機預覽用檔案（不部署）
 │
@@ -125,7 +125,8 @@
 - **TTLock 門禁**：已確認預約自動產生限時進門密碼並寄給客戶（4F、5F）
 - **電子發票**：光貿 Amego 自動開立；品名「場地租借費」；支援個人載具/公司統編/捐贈；**後台可自填發票資訊補開**
 - **Google Calendar**：已確認預約自動同步（前台付款、後台新增、後台編輯確認皆會同步）
-- **LINE 通知（管理員）**：新預約 / 客戶付款完成即時推播給老闆
+- **Email 通知（管理員）**：客人從網站預約時寄信給管理員
+- **LINE 通知（管理員）**：後台新增預約 / 藍新付款完成即時推播給老闆
 
 **後台管理**
 - 儀表板、預約管理、排程日曆、收入報表
@@ -140,7 +141,8 @@
 ### 🚧 開發中 / 規劃中
 - **多租戶 SaaS 平台**：租戶（tenants）、佈景主題（themes）、平台訂單/訂閱、租戶內容編輯器、AI 任務（migrations 024–030、`site.js`、`tenant-editor.html`、`provisionService.js`）
 - **客戶端 LINE 通知（3b）**：客戶用 LINE 登入綁定後，確認信/進門密碼/提醒改走 LINE
-- **連線速度優化**：以 UptimeRobot 定時 ping 避免容器冷啟動
+- **異地備份**：資料庫與上傳圖片備份到主機以外的地方
+- **網站監控**：以 UptimeRobot 定時檢查 `/api/health`
 
 ---
 
@@ -155,6 +157,7 @@
 4. 客戶選時段、填資料 → POST /api/bookings
    後端在「交易 + FOR UPDATE」中再次檢查衝突，通過才寫入 bookings（狀態 pending_payment）
    訂單編號格式：SS-YYYYMMDD-NNNNN
+   寫入後寄「待付款信」給客戶，並寄 Email 通知管理員
 5. 回傳 ATM 付款資訊（48 小時內付款）
 6. 付款完成（金流回調 /api/payment/...）→ 狀態轉 confirmed，並觸發：
    ├─ 建立 TTLock 進門密碼 + 寄密碼信
@@ -166,10 +169,10 @@
 ```
 
 ### B. 資料存放位置
-- **所有預約、場地、優惠、活動、輪播、發票、通知紀錄、稽核** → MySQL 資料庫（Zeabur 託管）
-- **上傳圖片檔** → 伺服器 `backend/uploads/`（Zeabur volume）
+- **所有預約、場地、優惠、活動、輪播、發票、通知紀錄、稽核** → MySQL 資料庫（主機上的 MySQL 容器，由 Coolify 管理；每天 04:00 自動備份，保留 30 天）
+- **上傳圖片檔** → 伺服器 `backend/uploads/`（Coolify 永久 volume，目前沒有備份）
 - **系統設定/金鑰（SMTP、LINE、ATM 帳號、外觀…）** → DB `settings` 表（key-value）
-- **敏感金鑰（DB 密碼、JWT、金流、發票 APP_KEY…）** → 環境變數（Zeabur 設定）
+- **敏感金鑰（DB 密碼、JWT、金流、發票 APP_KEY…）** → 環境變數（在 Coolify 設定）
 
 ### C. 時段資料模型（重點）
 - `bookings.status`：`pending_payment` → `confirmed` → `completed`／`cancelled`

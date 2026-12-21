@@ -19,6 +19,7 @@ const EVENT_SETTING = {
   reminder_24h:      'notify_event_reminder',
   booking_cancelled: 'notify_event_cancelled',
   payment_pending:   'notify_event_payment',
+  admin_new_booking: 'notify_event_admin',
 };
 
 const NotifyService = {
@@ -49,6 +50,10 @@ const NotifyService = {
 
       case 'payment_pending':
         if (emailEnabled !== '0') tasks.push(EmailSvc.sendPaymentPending(booking));
+        break;
+
+      case 'admin_new_booking':
+        if (emailEnabled !== '0') tasks.push(EmailSvc.sendAdminNewBooking(booking));
         break;
 
       case 'reminder_24h':

@@ -15,3 +15,6 @@ Thumbs.db
 # Log
 *.log
 npm-debug.log*
+
+# 本機維運文件（含主機資訊，不上傳）
+*.local.md

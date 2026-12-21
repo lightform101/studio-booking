@@ -132,6 +132,11 @@ router.post('/', createLimiter, bookingRules, validate, async (req, res, next) =
     // 發送通知（失敗不影響預約）
     try { await NotifySvc.send('payment_pending', booking); } catch(e) {}
 
+    // Email 通知管理員有新預約
+    // （不 await，避免寄信慢時拖住客戶；失敗不影響預約；受後台「管理員新預約通知」開關控制）
+    NotifySvc.send('admin_new_booking', booking)
+      .catch(e => console.warn('[Notify] 管理員新預約通知失敗:', e.message));
+
     // 依實際付款截止時間動態產生提示文字（避免與設定的鎖定時間不一致）
     const hoursLeft = Math.max(1, Math.round(dayjs(booking.payment_expire).diff(dayjs(), 'hour')));
     res.status(201).json({
