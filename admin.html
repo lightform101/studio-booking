@@ -577,6 +577,28 @@
           <div style="margin-top:20px;">
             <div id="day-bookings-title" style="font-weight:700;margin-bottom:12px;font-size:.88rem;">📋 當日預約</div>
             <div id="day-bookings"><div style="color:#aaa;font-size:.85rem;">載入中...</div></div>
+            <button id="cal-block-open" class="studio-btn" style="margin-top:14px;" onclick="toggleBlockForm()">🔒 封鎖時段（不讓人預約）</button>
+            <div id="cal-block-form" style="display:none;margin-top:12px;padding:14px;border:1px solid var(--border);border-radius:8px;max-width:520px;">
+              <div class="form-group">
+                <div class="form-label">場地</div>
+                <select class="form-input" id="blk-studio"></select>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group"><div class="form-label">開始日期</div><input class="form-input" type="date" id="blk-from-date" /></div>
+                <div class="form-group"><div class="form-label">開始時間</div><select class="form-input" id="blk-from-time"></select></div>
+                <div class="form-group"><div class="form-label">結束日期</div><input class="form-input" type="date" id="blk-to-date" /></div>
+                <div class="form-group"><div class="form-label">結束時間</div><select class="form-input" id="blk-to-time"></select></div>
+              </div>
+              <div class="form-group">
+                <div class="form-label">原因（只有後台看得到）</div>
+                <input class="form-input" type="text" id="blk-reason" maxlength="200" placeholder="例：自用、設備維修" />
+              </div>
+              <div id="blk-err" style="display:none;color:#dc3545;font-size:.82rem;margin-bottom:10px;"></div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-add" id="blk-save" onclick="saveBlock()">🔒 確定封鎖</button>
+                <button class="studio-btn" onclick="toggleBlockForm(false)">取消</button>
+              </div>
+            </div>
           </div>
           <div id="cal-legend" style="margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;"></div>
         </div>
@@ -2994,6 +3016,9 @@
   const aMonths = ['一月','二月','三月','四月','五月','六月','七月','八月','九月','十月','十一月','十二月'];
   let _calStudioId = ''; // 目前篩選的場地 ID（空=全部）
   let _calBookings = []; // 當月預約資料快取
+  let _calBlocks   = []; // 當月封鎖時段快取
+  let _calStudios  = []; // 場地清單（封鎖表單用）
+  let _calSelDay   = null; // 目前選取的日期（重新載入後維持在同一天）
 
   // 初始化日曆場地 Tab
   async function initCalendarStudios() {
@@ -3001,6 +3026,8 @@
       const r = await fetch(`${API}/admin/studios`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
       const { data } = await r.json();
       const studios = data || [];
+      _calStudios = studios;
+      _calStudioId = ''; // 場地按鈕會重建並回到「全部」
       const toggle = document.getElementById('cal-studio-toggle');
       if (!toggle) return;
       // 全部 + 各場地按鈕
@@ -3014,10 +3041,12 @@
         const colors = ['var(--accent)', 'var(--gold)', 'var(--success)', '#0077b6', '#7c3aed'];
         legend.innerHTML = studios.map((s, i) =>
           `<span style="font-size:.75rem;color:var(--gray);display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;background:${colors[i % colors.length]};opacity:.6;border-radius:2px;"></span>${escapeHTML(s.name)}</span>`
-        ).join('') + `<span style="font-size:.75rem;color:var(--gray);display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;background:#e0e0e0;border-radius:2px;"></span>封鎖日</span>`;
+        ).join('') + `<span style="font-size:.75rem;color:var(--gray);display:flex;align-items:center;gap:6px;"><span style="width:14px;height:14px;background:${BLOCK_STRIPES};border-radius:2px;"></span>整天封鎖</span><span style="font-size:.75rem;color:var(--gray);">🔒 部分時段封鎖</span>`;
       }
     } catch(e) { console.warn('載入日曆場地失敗', e); }
   }
+
+  const BLOCK_STRIPES = 'repeating-linear-gradient(135deg,#d5d5d5 0 4px,#f1f1f1 4px 8px)';
 
   function switchCalStudio(id, btn) {
     _calStudioId = id;
@@ -3032,8 +3061,13 @@
       const dateTo   = `${aYear}-${String(aMonth + 1).padStart(2,'0')}-${new Date(aYear, aMonth + 1, 0).getDate()}`;
       const params   = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, limit: 200 });
       if (_calStudioId) params.append('studio_id', _calStudioId);
-      const r = await fetch(`${API}/admin/bookings?${params}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+      const auth = { headers: { 'Authorization': `Bearer ${adminToken}` } };
+      const [r, rb] = await Promise.all([
+        fetch(`${API}/admin/bookings?${params}`, auth),
+        fetch(`${API}/admin/studios/blocked-dates?${params}`, auth)
+      ]);
       const res = await r.json();
+      _calBlocks = (await rb.json()).data || [];
       _calBookings = (res.data || []).filter(b => ['confirmed','pending_payment','completed'].includes(b.status));
       renderAdminCal();
     } catch(e) { console.warn('載入日曆資料失敗', e); renderAdminCal(); }
@@ -3060,31 +3094,112 @@
       const isToday   = d === today.getDate() && aMonth === today.getMonth() && aYear === today.getFullYear();
       const bookings  = bookedSet[d] || [];
       const isBooked  = bookings.length > 0;
+      const blocks    = _calBlocks.filter(b => parseInt(String(b.block_date).slice(8, 10)) === d);
+      const isBlocked = blocks.length > 0;
+      // 整天鎖住才畫斜線；只鎖部分時段或「全部」檢視下只鎖其中一個場地，只顯示鎖頭
+      const fullDay   = blocks.some(b => (!b.studio_id || _calStudioId) && (!b.start_time || parseInt(b.end_time) - parseInt(b.start_time) >= 12));
+      const lock      = isBlocked ? `<div style="font-size:.6rem;line-height:1;">🔒</div>` : '';
       const dot       = isBooked ? `<div style="width:6px;height:6px;background:var(--accent);border-radius:50%;margin:1px auto;"></div>` : '';
       html += `<div onclick="showDayBookings(${d})" style="text-align:center;padding:6px 2px;border-radius:6px;cursor:pointer;font-size:.82rem;
-        background:${isToday ? 'var(--accent)' : isBooked ? 'rgba(111,128,96,.1)' : 'transparent'};
+        background:${isToday ? 'var(--accent)' : fullDay ? BLOCK_STRIPES : isBooked ? 'rgba(111,128,96,.1)' : 'transparent'};
         color:${isToday ? '#fff' : '#333'};font-weight:${isToday ? '700' : '400'};
         border:${isBooked && !isToday ? '1px solid rgba(111,128,96,.3)' : '1px solid transparent'};
-        transition:.15s;">${d}${dot}</div>`;
+        ${fullDay ? 'text-decoration:line-through;' : ''}
+        transition:.15s;"${isBlocked ? ' title="此日有封鎖時段"' : ''}>${d}${dot}${lock}</div>`;
     }
     document.getElementById('admin-cal-grid').innerHTML = html;
     // 預設顯示今天或第一天的預約
     const defaultDay = (aMonth === today.getMonth() && aYear === today.getFullYear()) ? today.getDate() : 1;
-    showDayBookings(defaultDay);
+    showDayBookings(_calSelDay && _calSelDay <= days ? _calSelDay : defaultDay);
+  }
+
+  // ─── 封鎖時段 ─────────────────────────────────
+  function blockTimeText(b) {
+    if (!b.start_time) return '整天';
+    return `${String(b.start_time).slice(0,5)}–${String(b.end_time).slice(0,5)}`;
+  }
+
+  function toggleBlockForm(show) {
+    const form = document.getElementById('cal-block-form');
+    const open = show ?? form.style.display === 'none';
+    form.style.display = open ? '' : 'none';
+    if (!open) return;
+    const hours = Array.from({ length: 25 }, (_, h) => `${String(h).padStart(2,'0')}:00`);
+    document.getElementById('blk-from-time').innerHTML = hours.slice(0, 24).map(h => `<option>${h}</option>`).join('');
+    document.getElementById('blk-to-time').innerHTML   = hours.map(h => `<option>${h}</option>`).join('');
+    document.getElementById('blk-to-time').value = '24:00';
+    document.getElementById('blk-studio').innerHTML = '<option value="">全部場地</option>' +
+      _calStudios.map(s => `<option value="${s.id}">${escapeHTML(s.name)}</option>`).join('');
+    document.getElementById('blk-studio').value = _calStudioId;
+    const date = `${aYear}-${String(aMonth+1).padStart(2,'0')}-${String(_calSelDay || 1).padStart(2,'0')}`;
+    document.getElementById('blk-from-date').value = date;
+    document.getElementById('blk-to-date').value   = date;
+    document.getElementById('blk-reason').value    = '';
+    document.getElementById('blk-err').style.display = 'none';
+  }
+
+  async function saveBlock(force = false) {
+    const val   = id => document.getElementById(id).value;
+    const errEl = document.getElementById('blk-err');
+    const btn   = document.getElementById('blk-save');
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    try {
+      const r = await fetch(`${API}/admin/studios/blocked-dates`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studio_id: val('blk-studio') || null,
+          start_date: val('blk-from-date'), start_time: val('blk-from-time'),
+          end_date: val('blk-to-date'), end_time: val('blk-to-time'),
+          reason: val('blk-reason').trim(), force: force === true
+        })
+      });
+      const d = await r.json();
+      if (d.success) { toggleBlockForm(false); loadCalendarData(); return; }
+      if (d.code === 'HAS_BOOKINGS') {
+        const list = d.conflicts.map(b => `・${b.studio_name} ${b.booking_date} ${String(b.start_time).slice(0,5)}–${String(b.end_time).slice(0,5)}（${b.booking_no}）`).join('\n');
+        if (confirm(`這段時間已有預約：\n${list}\n\n封鎖只會擋住新的預約，不會取消上面的訂單。要繼續封鎖嗎？`)) await saveBlock(true);
+        return;
+      }
+      errEl.style.display = ''; errEl.textContent = d.message || '封鎖失敗';
+    } catch(e) {
+      errEl.style.display = ''; errEl.textContent = '連線失敗，請再試一次';
+    } finally { btn.disabled = false; }
+  }
+
+  async function removeBlock(id) {
+    const b = _calBlocks.find(x => x.id === id);
+    if (!b || !confirm(`解除封鎖？\n${b.studio_name || '全部場地'} ${b.block_date} ${blockTimeText(b)}\n\n解除後客人就可以預約這段時間。`)) return;
+    try {
+      const r = await fetch(`${API}/admin/studios/blocked-dates/${id}`, {
+        method: 'DELETE', headers: { 'Authorization': `Bearer ${adminToken}` }
+      });
+      const d = await r.json();
+      if (!d.success) alert('解除失敗：' + d.message);
+    } catch(e) { alert('連線失敗，請再試一次'); }
+    loadCalendarData();
   }
 
   function showDayBookings(d) {
+    _calSelDay = d;
     const bookings = _calBookings.filter(b => parseInt((b.booking_date || '').slice(8, 10)) === d);
     const el = document.getElementById('day-bookings');
     if (!el) return;
     const dateStr = `${aYear}/${String(aMonth+1).padStart(2,'0')}/${String(d).padStart(2,'0')}`;
     document.getElementById('day-bookings-title').textContent = `📋 ${dateStr} 預約（${bookings.length} 筆）`;
+    const blocksHtml = _calBlocks.filter(b => parseInt(String(b.block_date).slice(8, 10)) === d).map(b =>
+      `<div class="booking-event" style="background:${BLOCK_STRIPES};color:#444;border-left:3px solid #888;display:flex;align-items:center;gap:10px;">
+        <span style="flex:1;background:rgba(255,255,255,.85);border-radius:4px;padding:2px 8px;">🔒 ${escapeHTML(b.studio_name || '全部場地')} ｜ ${blockTimeText(b)}${b.reason ? ' ｜ ' + escapeHTML(b.reason) : ''}</span>
+        <button class="studio-btn" style="background:#fff;" onclick="removeBlock(${b.id})">解除</button>
+      </div>`
+    ).join('');
     if (!bookings.length) {
-      el.innerHTML = '<div style="color:#aaa;font-size:.85rem;padding:12px 0;">此日無預約</div>';
+      el.innerHTML = blocksHtml || '<div style="color:#aaa;font-size:.85rem;padding:12px 0;">此日無預約</div>';
       return;
     }
     const colors = ['studio-a','studio-b','studio-c','studio-d'];
-    el.innerHTML = bookings.map((b, i) =>
+    el.innerHTML = blocksHtml + bookings.map((b, i) =>
       `<div class="booking-event ${colors[i % colors.length]}" style="cursor:pointer;" onclick="openEditBookingModal(${b.id})">
         ${escapeHTML(b.studio_name || b.studio_id)} ｜ ${escapeHTML(String(b.start_time||'').slice(0,5))}–${escapeHTML(String(b.end_time||'').slice(0,5))} ｜ ${escapeHTML(b.contact_name)}
         <span style="font-size:.75rem;margin-left:8px;opacity:.7;">${b.status === 'confirmed' ? '✅' : b.status === 'pending_payment' ? '⏳' : '◆'}</span>
@@ -3093,6 +3208,8 @@
   }
 
   function adminChangeMonth(dir) {
+    _calSelDay = null;
+    toggleBlockForm(false);
     aMonth += dir;
     if (aMonth < 0) { aMonth = 11; aYear--; }
     if (aMonth > 11) { aMonth = 0; aYear++; }
