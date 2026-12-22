@@ -68,6 +68,10 @@ const renderTenantSite       = optionalRequire('./middleware/renderTenantSite');
 const app  = express();
 const PORT = process.env.PORT || 3000;
 
+// 正式站前方有一層反向代理（Coolify/Traefik），需信任一層才能取得訪客真實 IP
+// 未設定時所有訪客會被視為同一個 IP，共用同一份速率限制
+app.set('trust proxy', 1);
+
 // ─── Security Middleware ────────────────────────────
 app.use(helmet({
   contentSecurityPolicy: {
@@ -110,7 +114,7 @@ app.use(cors({
 // ─── Rate Limiting ──────────────────────────────────
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 分鐘
-  max: 100,
+  max: 300,                 // 每個 IP；手機網路與辦公室常多人共用 IP，保留餘裕
   message: { success: false, message: '請求過於頻繁，請稍後再試' }
 });
 // 建立預約專用的速率限制已移至 routes/bookings.js（只套用在 POST /）

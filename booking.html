@@ -562,10 +562,7 @@
         <input type="checkbox" id="agree" />
         <div class="agree-text">
           我已閱讀並同意
-          <a href="#">服務條款</a>、
-          <a href="#">退款政策</a>
-          與
-          <a href="#">隱私權政策</a>，
+          服務條款、退款政策與隱私權政策，
           並確認預約資料正確無誤。
         </div>
       </div>
@@ -725,28 +722,36 @@
       window._studiosData = studios; // 快取
       renderStudios(studios);
 
+      // 重新載入 / 從上一頁回來：還原剛才的進度（含場地）
+      const restored = restoreProgress(studios);
+      draftReady = true;
+      if (restored) return;
+
       // URL 參數預選場地
       const preId = new URLSearchParams(location.search).get('studio');
       if (preId) {
         const target = studios.find(s => String(s.id) === preId);
         if (target) {
           selectStudio(target.id, document.getElementById('opt-' + target.id));
-          // 標記為預選，並顯示 Step 1 的場地提示 banner
-          state.preSelectedStudio = true;
-          const banner = document.getElementById('preselected-banner');
-          if (banner) {
-            document.getElementById('preselected-studio-name').textContent = target.name;
-            banner.style.display = 'flex';
-          }
-          // 更新 Step 1 按鈕文字
-          const nextBtn = document.getElementById('step1-next-btn');
-          if (nextBtn) nextBtn.textContent = '下一步：選擇時間 →';
+          markPreselected(target);
         }
       }
     } catch(e) {
       document.getElementById('studio-options').innerHTML =
         '<div style="grid-column:1/-1;text-align:center;padding:24px;color:#e94560;">⚠️ 無法載入場地，請確認後端服務是否啟動</div>';
     }
+  }
+
+  // 標記為預選，並顯示 Step 1 的場地提示 banner 與按鈕文字
+  function markPreselected(studio) {
+    state.preSelectedStudio = true;
+    const banner = document.getElementById('preselected-banner');
+    if (banner) {
+      document.getElementById('preselected-studio-name').textContent = studio.name;
+      banner.style.display = 'flex';
+    }
+    const nextBtn = document.getElementById('step1-next-btn');
+    if (nextBtn) nextBtn.textContent = '下一步：選擇時間 →';
   }
 
   function renderStudios(studios) {
@@ -867,6 +872,7 @@
   }
 
   // ─── 取得真實時段 ─────────────────────────
+  let availabilityKey = '';
   async function loadAvailability() {
     if (!state.studioId || !state.date) return;
     const { y, m, d } = state.date;
@@ -874,12 +880,22 @@
     const container = document.getElementById('time-slots');
     container.innerHTML = '<div style="text-align:center;padding:16px;color:#aaa;">⏳ 查詢時段中...</div>';
     try {
+      const reqKey = `${state.studioId}|${dateStr}`;
+      availabilityKey = reqKey;
       const r = await fetch(`/api/availability?studio_id=${state.studioId}&date=${dateStr}`);
       const { success, data } = await r.json();
+      if (availabilityKey !== reqKey) return; // 查詢期間已換場地或日期，忽略舊結果
       if (!success) { container.innerHTML = '<div style="text-align:center;padding:16px;color:#e94560;">無法取得時段資料</div>'; return; }
       // 已預約時段轉為小時數字集合
       bookedSlots    = (data.booked_slots    || []).map(s => parseInt(s));
       availableSlots = (data.available_slots || []).map(s => parseInt(s));
+      // 換場地或還原進度後，原本選的時段可能已不能預約
+      if (state.startHour !== null && !availableSlots.includes(state.startHour)) {
+        state.startHour = null;
+        updateSidebar();
+        const activeStep = getActiveStep();
+        if (activeStep > 3) { goStep(3); alert('原本選擇的時段已無法預約，請重新選擇時間'); }
+      }
       if (!data.available_slots || data.available_slots.length === 0) {
         container.innerHTML = '<div style="text-align:center;padding:16px;color:#aaa;">此日期不開放預約或已全天額滿</div>';
         return;
@@ -930,6 +946,9 @@
     if (state.startHour !== null) {
       document.getElementById('sb-start').textContent = `${state.startHour}:00`;
       document.getElementById('sb-end').textContent   = `${state.startHour + state.duration}:00`;
+    } else {
+      document.getElementById('sb-start').textContent = '—';
+      document.getElementById('sb-end').textContent   = '—';
     }
     document.getElementById('sb-hours').textContent = `${state.duration} 小時`;
     const rate  = state.effectiveRate || state.studioRate;
@@ -978,9 +997,31 @@
   }
 
   // ─── STEP NAVIGATION ─────────────────────────
+  function getActiveStep() {
+    const p = document.querySelector('.step-panel.active');
+    return p ? +p.id.replace('panel-', '') : 1;
+  }
+
+  // 每一步都寫入瀏覽紀錄，手機按「上一頁」才會回到上一步，而不是離開預約頁
   function goStep(n) {
     if (n === 3 && !state.studioId)  { alert('請先選擇場地'); return; }
     if (n === 4 && (!state.date || state.startHour === null)) { alert('請先選擇日期與開始時間'); return; }
+    const cur = getActiveStep();
+    if (n !== cur) {
+      const h = history.state;
+      if (h && h.bookingStep === cur && h.prevStep === n) { history.back(); return; } // 由 popstate 切換畫面
+      history.pushState({ bookingStep: n, prevStep: cur }, '');
+    }
+    showStep(n);
+  }
+
+  window.addEventListener('popstate', e => {
+    if (e.state && e.state.bookingStep) showStep(e.state.bookingStep);
+  });
+
+  function showStep(n) {
+    if (n >= 3 && !state.studioId) n = 2;
+    if (n >= 4 && (!state.date || state.startHour === null)) n = 3;
     document.querySelectorAll('.step-panel').forEach((p, i) => p.classList.toggle('active', i === n - 1));
     document.querySelectorAll('.step').forEach((s, i) => {
       s.classList.remove('active', 'done');
@@ -1003,8 +1044,91 @@
     }
     if (n === 3) { renderCalendar(); renderTimeSlots(); }
     if (n === 5) fillConfirm();
+    saveDraft();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  // ─── 暫存填寫進度 ─────────────────────────────
+  // 手機切換 App 後瀏覽器可能重新載入頁面，用 sessionStorage 保留進度（關閉分頁即清除）
+  const DRAFT_KEY = 'bookingDraft';
+  const DRAFT_FIELDS = ['f-name','f-phone','f-email','f-purpose','f-note','promo-code-input',
+                        'inv-carrier','inv-tax-id','inv-company-name','inv-donate-code'];
+  let bookingDone = false;
+  let draftReady  = false; // 場地載入並完成還原前不可暫存，否則會用空白進度蓋掉舊的
+
+  function saveDraft() {
+    if (bookingDone || !draftReady) return;
+    try {
+      const fields = {};
+      DRAFT_FIELDS.forEach(id => { fields[id] = document.getElementById(id).value; });
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+        step: getActiveStep(), fields,
+        studioId: state.studioId, preSelectedStudio: state.preSelectedStudio,
+        shootingType: state.shootingType, date: state.date, startHour: state.startHour,
+        duration: state.duration, promo: state.promo,
+        invoice: document.getElementById('invoice-toggle').classList.contains('active'),
+        invType: document.querySelector('.inv-tab.active')?.getAttribute('data-inv-type') || 'personal',
+        agree: document.getElementById('agree').checked,
+      }));
+    } catch(e) { /* 無法暫存時不影響預約 */ }
+  }
+
+  function readDraft() {
+    try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY)); } catch(e) { return null; }
+  }
+
+  // 還原聯絡資料與發票欄位
+  function restoreFields() {
+    const d = readDraft();
+    if (!d) return;
+    DRAFT_FIELDS.forEach(id => { if (d.fields?.[id]) document.getElementById(id).value = d.fields[id]; });
+    if (d.invoice) {
+      toggleInvoice();
+      const tab = document.querySelector(`.inv-tab[data-inv-type="${d.invType}"]`);
+      if (tab) switchInvTab(tab, d.invType);
+    }
+  }
+
+  // 還原場地、日期、時段與步驟。只在同一次瀏覽的重新載入時執行；
+  // 若是重新從首頁點「預約此場地」進來，必須以這次點選的場地為準
+  function restoreProgress(studios) {
+    const d = readDraft();
+    if (!isReturning || !d || !d.studioId) return false;
+    const studio = studios.find(s => s.id === d.studioId);
+    if (!studio) return false;
+    const typeEl = document.getElementById('type-opt-' + d.shootingType);
+    if (typeEl) { typeEl.querySelector('input').checked = true; selectShootingType(d.shootingType, typeEl); }
+    state.duration = d.duration || 2;
+    selectStudio(studio.id, document.getElementById('opt-' + studio.id));
+    renderStudios(studios);
+    if (d.preSelectedStudio) markPreselected(studio);
+    if (d.date) {
+      const day = new Date(d.date.y, d.date.m, d.date.d), today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (day >= today) {
+        calYear = d.date.y; calMonth = d.date.m;
+        pickDate(d.date.y, d.date.m, d.date.d);
+        state.startHour = d.startHour;
+      }
+    }
+    state.promo = d.promo || null;
+    if (state.promo?.promo_code) {
+      document.getElementById('promo-remove-btn').style.display = '';
+      showPromoMsg(`🎁 已套用「${state.promo.name}」`, 'success');
+    }
+    document.getElementById('agree').checked = !!d.agree;
+    updateSidebar();
+    showStep(d.step || 1);
+    history.replaceState({ bookingStep: getActiveStep(), prevStep: history.state?.prevStep }, '');
+    return true;
+  }
+
+  document.addEventListener('input',  saveDraft);
+  document.addEventListener('change', saveDraft);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
+  window.addEventListener('pagehide', saveDraft);
+  // 已送出後按上一頁回來：重新開始，避免看到停在「送出中」的舊畫面
+  window.addEventListener('pageshow', e => { if (e.persisted && bookingDone) location.replace('booking.html'); });
 
   // ─── FILL CONFIRM ─────────────────────────────
   function fillConfirm() {
@@ -1262,16 +1386,23 @@
         return;
       }
     } catch(e) {
-      // 後端未啟動：只儲存前端資料，仍進入確認頁（測試用）
-      console.warn('後端未連線，以前端資料建立測試確認頁');
-      snapshot.booking_no = 'SS-DEMO-' + Date.now();
+      // 連線中斷或伺服器錯誤：無法確定是否已建立，不可顯示成功畫面
+      alert('連線發生問題，無法確認預約是否成功。\n\n請先查看信箱是否收到預約通知信；若沒有收到，請稍後再按一次送出。您填寫的資料都還在。');
+      submitBtn.disabled = false; submitBtn.textContent = '🔐 確認並前往付款';
+      return;
     }
 
+    bookingDone = true;
+    sessionStorage.removeItem(DRAFT_KEY);
     sessionStorage.setItem('bookingSnapshot', JSON.stringify(snapshot));
     window.location.href = 'confirmation.html';
   }
 
   // Init
+  // history.state 有值代表同一次瀏覽的重新載入或返回；全新點進來則為 null
+  const isReturning = !!(history.state && history.state.bookingStep);
+  if (!isReturning) history.replaceState({ bookingStep: 1 }, '');
+  restoreFields();
   loadStudios();
   renderCalendar();
   renderTimeSlots();

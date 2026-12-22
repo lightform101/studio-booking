@@ -2543,10 +2543,20 @@
   // 預約管理
   // ═══════════════════════════════════════════════
   let _studioList = [];
+  let _studioListLoading = null;
 
   // 載入場地清單（供篩選 / 新增 Modal）
-  async function loadStudiosForFilter() {
-    if (_studioList.length) return; // 已快取
+  // 同時多次呼叫共用同一個請求；Modal 必須 await 完成後才能填入場地，
+  // 否則下拉選單重建後會跳回第一個場地，儲存時把訂單改成錯的場地
+  function loadStudiosForFilter() {
+    if (_studioList.length) return Promise.resolve(); // 已快取
+    if (!_studioListLoading) {
+      _studioListLoading = fetchStudiosForFilter().finally(() => { _studioListLoading = null; });
+    }
+    return _studioListLoading;
+  }
+
+  async function fetchStudiosForFilter() {
     try {
       const r = await fetch(`${API}/admin/studios`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
       const d = await r.json();
@@ -2558,7 +2568,7 @@
         _studioList.map(s => `<option value="${s.id}">${escapeHTML(s.name)}</option>`).join('');
       // 新增 / 編輯 Modal 下拉
       const esel = document.getElementById('bk-e-studio');
-      if (esel) esel.innerHTML = _studioList.map(s => `<option value="${s.id}">${escapeHTML(s.name)}</option>`).join('');
+      if (esel) esel.innerHTML = '<option value="">請選擇場地</option>' + _studioList.map(s => `<option value="${s.id}">${escapeHTML(s.name)}</option>`).join('');
     } catch(e) { console.warn('載入場地失敗', e); }
   }
 
@@ -2640,9 +2650,11 @@
   }
 
   // 新增預約 Modal
-  function openCreateBookingModal() {
-    loadStudiosForFilter();
+  async function openCreateBookingModal() {
+    await loadStudiosForFilter();
     window._editBookingId = null;
+    document.getElementById('bk-e-studio').value = ''; // 不預設場地，避免忘記選而存成第一個
+    document.getElementById('bk-save-btn').disabled = false;
     document.getElementById('bk-modal-title').textContent = '➕ 手動新增預約';
     document.getElementById('bk-modal-no').textContent = '新預約';
     document.getElementById('bk-modal-summary').textContent = '由管理員手動建立';
@@ -2667,12 +2679,16 @@
 
   // 編輯預約 Modal（載入真實資料）
   async function openEditBookingModal(id) {
-    loadStudiosForFilter();
+    const saveBtn = document.getElementById('bk-save-btn');
+    saveBtn.disabled = true; // 資料與場地清單都載入完成前不可儲存
     document.getElementById('bk-modal-title').textContent = '✏️ 編輯預約';
     document.getElementById('bk-modal-err').style.display = 'none';
     openModal();
     try {
-      const r = await fetch(`${API}/admin/bookings/${id}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+      const [r] = await Promise.all([
+        fetch(`${API}/admin/bookings/${id}`, { headers: { 'Authorization': `Bearer ${adminToken}` } }),
+        loadStudiosForFilter()
+      ]);
       const d = await r.json();
       if (!d.success) { alert('載入失敗：' + d.message); closeModal(); return; }
       const b = d.data;
@@ -2687,7 +2703,13 @@
       badge.className    = `badge ${st.cls}`;
       badge.style.cssText = '';
 
-      document.getElementById('bk-e-studio').value     = b.studio_id;
+      const studioSel = document.getElementById('bk-e-studio');
+      if (![...studioSel.options].some(o => o.value === String(b.studio_id))) {
+        // 場地清單載入失敗，或該場地已停用：補上訂單原本的場地
+        studioSel.add(new Option(b.studio_name || `場地 ${b.studio_id}`, b.studio_id));
+      }
+      studioSel.value = b.studio_id;
+      saveBtn.disabled = false;
       document.getElementById('bk-e-date').value       = String(b.booking_date || '').slice(0, 10);
       document.getElementById('bk-e-start').value      = String(b.start_time  || '').slice(0, 5);
       document.getElementById('bk-e-end').value        = String(b.end_time    || '').slice(0, 5);

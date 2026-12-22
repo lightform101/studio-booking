@@ -133,6 +133,19 @@ router.post('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// 比較欄位是否真的有異動
+// （表單送來 "11:00"、數字 2；DB 存 "11:00:00"、"2.0"，直接比字串會永遠判定為有異動）
+function fieldChanged(field, next, prev) {
+  if (next === undefined) return false;
+  const norm = v => {
+    if (field === 'studio_id' || field === 'duration_hours') return String(Number(v));
+    if (field === 'start_time' || field === 'end_time') return String(v).slice(0, 5);
+    if (field === 'booking_date') return String(v).slice(0, 10);
+    return String(v);
+  };
+  return norm(next) !== norm(prev);
+}
+
 // 後台編輯預約
 router.put('/:id', async (req, res, next) => {
   try {
@@ -149,7 +162,7 @@ router.put('/:id', async (req, res, next) => {
 
     // 若時段或場地有異動，重新驗證並檢查衝突
     const timeFields = ['studio_id','booking_date','start_time','end_time','duration_hours'];
-    const timeChanged = timeFields.some(f => body[f] !== undefined && String(body[f]) !== String(booking[f]));
+    const timeChanged = timeFields.some(f => fieldChanged(f, body[f], booking[f]));
     if (timeChanged) {
       const newStudioId     = body.studio_id     ?? booking.studio_id;
       const newBookingDate  = body.booking_date  ?? booking.booking_date;
@@ -193,7 +206,7 @@ router.put('/:id', async (req, res, next) => {
     const wasConfirmed   = booking.status === 'confirmed';
     const nowConfirmed   = updated.status === 'confirmed';
     const slotChanged    = ['booking_date','start_time','end_time','studio_id']
-      .some(f => body[f] !== undefined && String(body[f]) !== String(booking[f]));
+      .some(f => fieldChanged(f, body[f], booking[f]));
 
     if (nowConfirmed && !wasConfirmed) {
       // 狀態首次改為 confirmed → 建立門鎖密碼（TTLock 內部會寄發進門碼 Email）
@@ -238,7 +251,11 @@ router.put('/:id', async (req, res, next) => {
       } catch (e) { console.error('[GoogleCal] 同步失敗:', e.message); }
     }
 
-    await auditLog(req, 'update', 'booking', updated.booking_no, `狀態: ${booking.status}→${updated.status}`);
+    // 場地或時段有異動時一併記錄，方便日後追查
+    const slotText = b => `${b.studio_name || b.studio_id} ${b.booking_date} ${String(b.start_time).slice(0, 5)}-${String(b.end_time).slice(0, 5)}`;
+    await auditLog(req, 'update', 'booking', updated.booking_no,
+      `狀態: ${booking.status}→${updated.status}` +
+      (slotChanged ? `；時段: ${slotText(booking)}→${slotText(updated)}` : ''));
     res.json({ success: true, data: updated, message: '預約已更新' });
   } catch (err) { next(err); }
 });

@@ -2,7 +2,7 @@
 -- 舊格式：SS-YYYYMMDDNNNN（每日 COUNT+1，並發下有重複風險）
 -- 新格式：SS-YYYYMMDD-NNNNN（使用 AUTO_INCREMENT PK，並發安全）
 -- 範例：SS-20260523-00042
-
-ALTER TABLE bookings
-  MODIFY COLUMN booking_no VARCHAR(20) UNIQUE NOT NULL
-    COMMENT 'SS-YYYYMMDD-NNNNN (uses auto_increment id, concurrency-safe)';
+--
+-- 此檔已無需執行的 SQL，僅保留說明：
+-- 啟動時會重跑所有 migration，原本的 MODIFY ... UNIQUE 每次都會多建一個重複索引，
+-- 並把欄位縮回 VARCHAR(20)。欄位長度統一由 014 處理，唯一索引由 001 建立。

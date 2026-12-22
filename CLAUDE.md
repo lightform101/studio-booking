@@ -177,6 +177,7 @@ git worktree remove /tmp/dc --force
 - **啟動時自動執行** `migrations/` 內所有 `.sql`（`server.js` 的 `runMigrationsOnStart`）
 - **會跳過檔名含 `seed` 的檔案**——避免把已刪除/修改的資料（例如刪掉的場地）還原
 - 可忽略錯誤：`ER_DUP_FIELDNAME`、`ER_TABLE_EXISTS_ERROR`、`ER_DUP_ENTRY`
+- **每次啟動都會重跑全部檔案**，`MODIFY COLUMN` 不可寫 `UNIQUE`：每跑一次就多建一個重複索引（`bookings` 曾因此撞到 64 個上限，見 010／014）
 - `ALTER TABLE ... AFTER 某欄` 若該欄尚不存在會失敗 → 拆成後續 migration（見 015 vs 018 的教訓）
 
 ### 時區（踩過的坑）
